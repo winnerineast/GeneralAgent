@@ -39,24 +39,27 @@ CSA_REPO = Path(r"C:\Users\lilin\CybersecurityAgent")
 GA_ROOT = Path(r"c:\Users\lilin\GeneralAgent")
 REPORT_PATH = GA_ROOT / ".ga-data" / "benchmarks" / "local_parity_report.json"
 
-TASKS: list[dict[str, str]] = [
+TASKS: list[dict[str, Any]] = [
     {
         "id": "closure",
         "difficulty": "easy",
         "rel_path": "src/verifier/closure.py",
         "pytest_args": "tests/test_v2_eval_hooks_and_swarm.py -k closure -q",
+        "test_keywords": ["closure"],
     },
     {
         "id": "outbound_proxy",
         "difficulty": "medium",
         "rel_path": "src/mcp_gateway/outbound_proxy.py",
         "pytest_args": "tests/test_v2_scope_and_sandbox.py -k \"outbound or proxy or pin or json_key\" -q",
+        "test_keywords": ["outbound", "proxy", "pin", "json_key"],
     },
     {
         "id": "stats",
         "difficulty": "hard",
         "rel_path": "src/verifier/stats.py",
         "pytest_args": "tests/test_v2_eval_hooks_and_swarm.py -k \"stats or wilson or mcnemar or polyphony\" -q",
+        "test_keywords": ["stats", "wilson", "mcnemar", "polyphony"],
     },
 ]
 
@@ -139,10 +142,83 @@ def _format_func_stub(node: ast.FunctionDef | ast.AsyncFunctionDef, lines: list[
 
 def extract_python_code(raw: str) -> str:
     cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL | re.IGNORECASE).strip()
-    m = re.search(r"```(?:python|py)?\s*\n(.*?)```", cleaned, flags=re.DOTALL | re.IGNORECASE)
-    if m:
-        return m.group(1).strip() + "\n"
+    blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    if blocks:
+        return max(blocks, key=len).strip() + "\n"
+    m_start = re.search(r"^(?:\"\"\"|from __future__|import |from \w+ import |class |def )", cleaned, flags=re.MULTILINE)
+    if m_start:
+        return cleaned[m_start.start() :].strip() + "\n"
     return cleaned + "\n"
+
+
+def apply_search_replace_blocks(current: str, model_text: str) -> tuple[str, int, str]:
+    """Apply strict <<<<<<< SEARCH / ======= / >>>>>>> REPLACE patches."""
+    cleaned = re.sub(r"<think>.*?</think>", "", model_text, flags=re.DOTALL | re.IGNORECASE)
+    cur = current
+    cursor = 0
+    applied = 0
+    marker_s = "<<<<<<< SEARCH\n"
+    marker_eq = "\n=======\n"
+    marker_e = "\n>>>>>>> REPLACE"
+    while True:
+        s_idx = cleaned.find(marker_s, cursor)
+        if s_idx == -1:
+            break
+        after_s = s_idx + len(marker_s)
+        eq_idx = cleaned.find(marker_eq, after_s)
+        if eq_idx == -1:
+            return current, applied, "missing ======= marker"
+        search_blk = cleaned[after_s:eq_idx]
+        after_eq = eq_idx + len(marker_eq)
+        e_idx = cleaned.find(marker_e, after_eq)
+        if e_idx == -1:
+            return current, applied, "missing >>>>>>> REPLACE marker"
+        replace_blk = cleaned[after_eq:e_idx]
+        cnt = cur.count(search_blk)
+        if cnt != 1:
+            return current, applied, f"SEARCH block matched {cnt} times (must be unique)"
+        cur = cur.replace(search_blk, replace_blk, 1)
+        applied += 1
+        cursor = e_idx + len(marker_e)
+    return cur, applied, "" if applied > 0 else "no SEARCH/REPLACE markers found"
+
+
+def extract_relevant_tests(test_file: str, keywords: list[str]) -> str:
+    """AST-exact extraction of imports, helpers, and matching test functions/classes."""
+    raw = (CSA_REPO / test_file).read_text(encoding="utf-8", errors="replace")
+    lines = raw.splitlines()
+    tree = ast.parse(raw)
+    kws = [k.lower() for k in keywords]
+    parts: list[str] = []
+    for node in tree.body:
+        seg = "\n".join(lines[node.lineno - 1 : node.end_lineno])
+        if isinstance(node, (ast.Import, ast.ImportFrom, ast.Assign, ast.AnnAssign)):
+            parts.append(seg)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            low = node.name.lower()
+            if not node.name.startswith("test_") or any(k in low for k in kws):
+                parts.append(seg)
+        elif isinstance(node, ast.ClassDef):
+            low = node.name.lower()
+            if not node.name.startswith("Test") or any(k in low for k in kws):
+                parts.append(seg)
+    return "\n\n".join(parts) + "\n"
+
+
+def extract_failure_traceback(pytest_output: str, max_chars: int = 5000) -> str:
+    """Extract the real FAILURES assertions instead of trailing deprecation warnings."""
+    f_idx = pytest_output.find("= FAILURES =")
+    if f_idx != -1:
+        end_idx = pytest_output.find("= warnings summary =", f_idx)
+        body = pytest_output[f_idx : end_idx if end_idx != -1 else len(pytest_output)]
+        return body.strip()[:max_chars]
+    interesting = [
+        ln for ln in pytest_output.splitlines()
+        if any(tok in ln for tok in ("FAILED ", "ERROR ", "AssertionError", "TypeError", "ValueError", "AttributeError", "E   ", "assert "))
+    ]
+    if interesting:
+        return "\n".join(interesting)[:max_chars]
+    return pytest_output[-max_chars:]
 
 
 def check_locked_symbols(code: str, locked_symbols: list[str]) -> list[str]:
@@ -188,8 +264,8 @@ def call_llama_server(
     system: str,
     prompt: str,
     temperature: float = 0.1,
-    max_tokens: int = 6144,
-    timeout: int = 300,
+    max_tokens: int = 12288,
+    timeout: int = 360,
 ) -> dict[str, Any]:
     url = f"{base_url.rstrip('/')}/v1/chat/completions"
     body = {
@@ -231,7 +307,7 @@ def clone_isolated_csa(tmp_root: Path) -> Path:
 
 
 def run_pytest_slice(work_dir: Path, pytest_args: str) -> tuple[bool, str]:
-    cmd = f"python -m pytest {pytest_args}"
+    cmd = f"python -m pytest -W ignore::DeprecationWarning --tb=short --no-header {pytest_args}"
     proc = subprocess.run(
         cmd,
         cwd=work_dir,
@@ -243,7 +319,7 @@ def run_pytest_slice(work_dir: Path, pytest_args: str) -> tuple[bool, str]:
         timeout=60,
     )
     combined = (proc.stdout + "\n" + proc.stderr).strip()
-    return proc.returncode == 0, combined[-2400:]
+    return proc.returncode == 0, extract_failure_traceback(combined)
 
 
 def run_csa_judge(file_path: Path) -> dict[str, Any]:
@@ -283,13 +359,14 @@ def wilson_ci(wins: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 def eval_arm_task(
     arm: str,
-    task: dict[str, str],
+    task: dict[str, Any],
     llama_url: str,
     ollama_model: str,
 ) -> dict[str, Any]:
     orig_src = (CSA_REPO / task["rel_path"]).read_text(encoding="utf-8")
     stub, locked = extract_contract_stub(orig_src)
-    test_excerpt = read_test_excerpt(task["rel_path"], task["pytest_args"])
+    test_file = task["pytest_args"].split()[0]
+    exact_tests = extract_relevant_tests(test_file, task["test_keywords"])
     vram_peak = probe_vram_mb()
 
     with tempfile.TemporaryDirectory(prefix=f"parity_{arm}_{task['id']}_") as td:
@@ -318,12 +395,15 @@ def eval_arm_task(
         harness_prompt = (
             f"Target File: {task['rel_path']}\n"
             f"Locked Public Symbols: {', '.join(locked)}\n\n"
-            f"Frozen Contract Stub (implement all NotImplementedError bodies):\n```python\n{stub}\n```\n\n"
-            f"Relevant Contract Tests (read-only):\n```python\n{test_excerpt[:10000]}\n```\n"
+            f"Frozen Contract Stub (implement all NotImplementedError bodies completely in one ```python``` block):\n"
+            f"```python\n{stub}\n```\n\n"
+            f"Exact Target Contract Tests (read-only; match EVERY assertion, field name, error message, and edge case):\n"
+            f"```python\n{exact_tests}\n```\n"
         )
 
-        max_rounds = 3 if arm == "D" else 1
+        max_rounds = 4 if arm == "D" else 1
         delta_err = ""
+        current_code = ""
         seen_hashes: list[str] = []
         last_sig = ""
         total_elapsed = 0.0
@@ -340,11 +420,22 @@ def eval_arm_task(
                 res = call_ollama(ollama_model, IMMUTABLE_PREFIX, bare_prompt)
             elif arm == "C":
                 res = call_llama_server(llama_url, IMMUTABLE_PREFIX, bare_prompt, temperature=0.1)
-            else:
+            elif rnd == 1 or not current_code:
                 p = harness_prompt
                 if delta_err:
-                    p += f"\nDelta Failure Traceback (Round {rnd - 1}):\n{delta_err[:4000]}\nReturn the COMPLETE fixed module in one ```python``` block."
-                res = call_llama_server(llama_url, IMMUTABLE_PREFIX, p, temperature=0.1 if rnd == 1 else 0.25)
+                    p += f"\nPrevious Attempt Error:\n{delta_err}\nReturn the COMPLETE valid Python module in one ```python``` block."
+                res = call_llama_server(llama_url, IMMUTABLE_PREFIX, p, temperature=0.1, max_tokens=12288)
+            else:
+                fix_prompt = (
+                    f"Target File: {task['rel_path']}\n"
+                    f"Locked Public Symbols: {', '.join(locked)}\n\n"
+                    f"Exact Contract Tests (read-only):\n```python\n{exact_tests}\n```\n\n"
+                    f"Current File Content:\n```python\n{current_code}\n```\n\n"
+                    f"Pytest FAILURES (Round {rnd - 1}):\n{delta_err}\n\n"
+                    "Fix ONLY the failing logic using exact Search/Replace blocks:\n"
+                    "<<<<<<< SEARCH\n<exact existing lines>\n=======\n<replacement lines>\n>>>>>>> REPLACE\n"
+                )
+                res = call_llama_server(llama_url, IMMUTABLE_PREFIX, fix_prompt, temperature=0.15, max_tokens=8192)
 
             vram_peak = max(vram_peak, probe_vram_mb())
             total_elapsed += float(res.get("elapsed_s", 0.0))
@@ -352,19 +443,28 @@ def eval_arm_task(
                 speeds.append(float(res["tok_s"]))
             cached_total += int(res.get("cached_tokens", 0))
 
-            code = extract_python_code(res.get("text", ""))
+            raw_out = res.get("text", "")
+            if arm == "D" and rnd > 1 and current_code and "<<<<<<< SEARCH" in raw_out:
+                patched, cnt, err = apply_search_replace_blocks(current_code, raw_out)
+                if err or cnt == 0:
+                    delta_err = f"Search/Replace failed ({err}); resend exact unique SEARCH block.\n{delta_err}"
+                    continue
+                code = patched
+            else:
+                code = extract_python_code(raw_out)
+
             code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()[:12]
             if arm == "D" and len(seen_hashes) >= 2 and seen_hashes[-2] == code_hash and seen_hashes[-1] != code_hash:
                 stall_reason = "patch_oscillation_aba"
                 break
             seen_hashes.append(code_hash)
 
-            # Check locked symbols + syntax before testing
             missing = check_locked_symbols(code, locked)
             if missing:
-                delta_err = f"Contract lock violation / syntax error: {missing}"
+                delta_err = f"Contract lock violation / syntax error: {missing}\n{delta_err[:1500]}"
                 continue
 
+            current_code = code
             target.write_text(code, encoding="utf-8", newline="\n")
             try:
                 py_compile.compile(str(target), doraise=True)
@@ -372,7 +472,7 @@ def eval_arm_task(
                 delta_err = f"py_compile failed: {exc}"
                 continue
 
-            ok, py_out = run_pytest_slice(work, task["pytest_args"])
+            ok, py_err = run_pytest_slice(work, task["pytest_args"])
             judge = run_csa_judge(target)
             judge_veto = bool(judge.get("veto", False))
             if ok and not judge_veto:
@@ -380,13 +480,13 @@ def eval_arm_task(
                 delta_err = ""
                 break
 
-            err_lines = [ln.strip() for ln in py_out.splitlines() if ("Error" in ln or "FAILED" in ln or "assert " in ln)][:3]
-            sig = " | ".join(err_lines)[:200]
+            sig_lines = [ln.strip() for ln in py_err.splitlines() if any(t in ln for t in ("E   ", "Error", "FAILED"))][:4]
+            sig = " | ".join(sig_lines)[:220]
             if judge_veto:
-                delta_err = f"csa judge-patch veto: {json.dumps(judge.get('findings', [])[:3])}\n{py_out[-1200:]}"
+                delta_err = f"csa judge-patch veto: {json.dumps(judge.get('findings', [])[:3])}\n{py_err[:3500]}"
             else:
-                delta_err = py_out[-2400:]
-            if arm == "D" and sig and sig == last_sig:
+                delta_err = py_err
+            if arm == "D" and sig and sig == last_sig and rnd >= 3:
                 stall_reason = "repeated_identical_error"
                 break
             last_sig = sig
@@ -403,7 +503,8 @@ def eval_arm_task(
             "judge_veto": judge_veto,
             "stall_reason": stall_reason,
             "vram_peak_mb": vram_peak,
-            "error_tail": "" if passed else delta_err[-400:],
+            "contract_test_chars": len(exact_tests),
+            "error_tail": "" if passed else delta_err[:700],
         }
 
 
