@@ -53,6 +53,7 @@ pub struct ProjectRunProgress {
     pub review_round: usize,
     pub started_at: String,
     pub started_unix: i64,
+    pub milestone_started_unix: i64,
     pub auto_chain: bool,
     pub chained_completed: Vec<String>,
 }
@@ -60,20 +61,24 @@ pub struct ProjectRunProgress {
 impl ProjectRunProgress {
     pub fn new(milestone_id: String, auto_chain: bool) -> Self {
         let now = Utc::now();
+        let ts = now.timestamp();
         Self {
             milestone_id,
             stage: "starting".into(),
             round: 0,
             review_round: 0,
             started_at: now.to_rfc3339(),
-            started_unix: now.timestamp(),
+            started_unix: ts,
+            milestone_started_unix: ts,
             auto_chain,
             chained_completed: Vec::new(),
         }
     }
 
     pub fn to_status_json(&self) -> Value {
-        let elapsed = (Utc::now().timestamp() - self.started_unix).max(0);
+        let now_ts = Utc::now().timestamp();
+        let elapsed = (now_ts - self.started_unix).max(0);
+        let ms_elapsed = (now_ts - self.milestone_started_unix).max(0);
         json!({
             "milestone_id": self.milestone_id,
             "stage": self.stage,
@@ -81,6 +86,7 @@ impl ProjectRunProgress {
             "review_round": self.review_round,
             "started_at": self.started_at,
             "elapsed_secs": elapsed,
+            "milestone_elapsed_secs": ms_elapsed,
             "auto_chain": self.auto_chain,
             "chained_completed": self.chained_completed,
         })

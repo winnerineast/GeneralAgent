@@ -22,6 +22,7 @@ use crate::project_loop_helpers::{
     parse_review_verdict, run_project_review_with_fallback, run_project_worker_with_fallback,
     truncate_chars, ProjectRunProgress, ReviewVerdict,
 };
+use crate::project_loop_mapreduce::{check_no_build_artifacts, run_csa_precommit_gate};
 use chrono::Utc;
 use ga_core::ledger::FlightRecorder;
 use serde_json::{json, Value};
@@ -50,6 +51,9 @@ struct ActiveProjectRun {
 
 fn update_progress(progress: &Arc<Mutex<ProjectRunProgress>>, milestone_id: &str, stage: &str, round: usize, review_round: usize) {
     if let Ok(mut p) = progress.lock() {
+        if p.milestone_id != milestone_id {
+            p.milestone_started_unix = Utc::now().timestamp();
+        }
         p.milestone_id = milestone_id.to_string();
         p.stage = stage.to_string();
         p.round = round;
@@ -537,14 +541,16 @@ fn execute_single_milestone(
         update_progress(progress, &ms_clone.id, "verifying", round, 0);
         let (v_ok, v_tail) = run_verify_cmd(&ms_clone.verify_cmd, wt_dir, cancel_flag, &st.halted);
         verify_out = v_tail;
-        if v_ok { verified = true; break; }
+        if v_ok { run_error.clear(); verified = true; break; }
         run_error = format!("verify_cmd failed on round {round}: {verify_out}");
     }
     let mut assumptions = archive_assumptions_before_commit(&st.data_dir, wt_dir, alias_t, &ms_clone.id);
     if verified {
-        if let Err(e) = check_worktree_porcelain_safety(wt_dir) {
-            verified = false;
-            run_error = format!("safety guard blocked commit: {e}");
+        if let Err(e) = check_worktree_porcelain_safety(wt_dir)
+            .and_then(|_| check_no_build_artifacts(wt_dir))
+            .and_then(|_| run_csa_precommit_gate(&st.data_dir, &st.repo_root, wt_dir).map(|_| ()))
+        {
+            verified = false; run_error = format!("pre-commit guard blocked commit: {e}");
         }
     }
     if verified && reviewer_t == "agy" {
