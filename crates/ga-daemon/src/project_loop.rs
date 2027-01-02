@@ -37,7 +37,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const MAX_VERIFY_SECS: u64 = 300;
-const MAX_REVIEW_ROUNDS: usize = 2;
+const MAX_REVIEW_ROUNDS: usize = 3;
 const MAX_EXCERPT_CHARS: usize = 2_500;
 const MAX_AGENTS_CHARS: usize = 1_500;
 
@@ -266,6 +266,11 @@ fn build_milestone_prompt(data_dir: &Path, workdir: &Path, ms: &ProjectMilestone
     }
     if round > 1 && !prev_error.trim().is_empty() {
         parts.push(format!("Fix round {round}. Prior verification failed with:\n{}", truncate_chars(prev_error, MAX_EXCERPT_CHARS)));
+    } else if round == 1 && ms.status == "failed" && !ms.last_error.trim().is_empty() {
+        parts.push(format!(
+            "Retry of previously failed milestone. Existing uncommitted edits in the worktree are preserved; address this prior blocking failure directly:\n{}",
+            truncate_chars(&ms.last_error, MAX_EXCERPT_CHARS)
+        ));
     }
     if !kb_brief.is_empty() {
         parts.push(kb_brief);
@@ -662,6 +667,26 @@ mod tests {
         let wt2 = ensure_project_branch_worktree(&data, &repo, "demo", "feat/csa-mvp").unwrap();
         assert_eq!(wt1, wt2);
         assert_eq!(fs::read_to_string(wt2.join("step1.txt")).unwrap(), "from m1\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_milestone_retry_injects_last_error_into_round_one_prompt() {
+        let dir = std::env::temp_dir().join(format!("ga-proj-retry-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut ms = ProjectMilestone {
+            id: "V2-M1".into(), title: "Hardening".into(), status: "failed".into(),
+            prompt: "Fix bugs".into(), verify_cmd: "pytest -q".into(), qa_gate: false,
+            effort: "high".into(), max_fix_rounds: 3, depends_on: vec![],
+            last_commit: String::new(), last_run_at: String::new(),
+            last_error: "strategy_refutation.py OR bug".into(),
+        };
+        let p_failed = build_milestone_prompt(&dir, &dir, &ms, 1, "");
+        assert!(p_failed.contains("Retry of previously failed milestone"));
+        assert!(p_failed.contains("strategy_refutation.py OR bug"));
+        ms.status = "pending".into();
+        let p_pending = build_milestone_prompt(&dir, &dir, &ms, 1, "");
+        assert!(!p_pending.contains("Retry of previously failed milestone"));
         let _ = fs::remove_dir_all(&dir);
     }
 }
