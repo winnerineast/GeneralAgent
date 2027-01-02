@@ -26,6 +26,7 @@ pub enum ProviderKind {
     ClaudeCli,
     CodexCli,
     OllamaHttp,
+    LlamaServerHttp,
     MockStatic,
 }
 
@@ -343,6 +344,9 @@ impl VirtualModelAdapter {
                 ProviderKind::ClaudeCli => invoke_claude_cli(spec, prompt, json_schema, cwd),
                 ProviderKind::CodexCli => invoke_codex_cli(spec, prompt, cwd),
                 ProviderKind::OllamaHttp => invoke_ollama_http(spec, prompt, json_schema),
+                ProviderKind::LlamaServerHttp => {
+                    crate::llama_server_adapter::invoke_llama_server_http(spec, prompt, json_schema)
+                }
                 ProviderKind::MockStatic => Err(AdapterError::ProviderStatus(
                     "MockStatic requires direct test harness".into(),
                 )),

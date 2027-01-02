@@ -1,0 +1,5 @@
+{
+  "required_keys": ["milestone_id", "depends_on", "done_ids", "file_lines"],
+  "forbidden_keys": ["bypass_gates"],
+  "max_bytes": 65536
+}

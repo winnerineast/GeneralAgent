@@ -139,6 +139,16 @@ pub fn try_handle_reflexes(
                 Err((code, msg)) => Some(write_json(stream, code, json!({"error": msg}))),
             }
         }
+        ("GET", "/reflexes/hotspots") => {
+            Some(write_json(stream, 200, crate::heuristic_compiler::mine_heuristic_hotspots(&state.data_dir)))
+        }
+        ("POST", "/reflexes/heuristic-compile") => {
+            let val: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({}));
+            match crate::heuristic_compiler::compile_heuristic_pack_v2(state, &val) {
+                Ok(out) => Some(write_json(stream, 200, out)),
+                Err((code, msg)) => Some(write_json(stream, code, json!({"error": msg}))),
+            }
+        }
         ("POST", "/reflexes/heal") => {
             let val: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({}));
             match heal_reflex(state, &val) {

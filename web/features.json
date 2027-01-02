@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "version": "v2.18.1",
-  "updated_at": "2027-01-02",
+  "version": "v2.24",
+  "updated_at": "2027-01-03",
   "categories": [
     {
       "id": "brain",
@@ -1293,6 +1293,64 @@
         "scripts/eval_phase1_ecosystem_rsi.py",
         "scripts/eval_phase2_ecosystem_rsi.py",
         "scripts/eval_phase3_4_ecosystem_rsi.py"
+      ]
+    },
+    {
+      "id": "local-parity-llama-mapreduce",
+      "category": "evolution",
+      "status": "active",
+      "since": "v2.23",
+      "name": "Native llama-server Adapter, MapReduce Contract Lock & CSA Pre-Commit Gate",
+      "name_zh": "本地 llama-server 引擎、MapReduce 契约锁与 CSA 提交前门禁",
+      "summary": "Adds loopback-only OpenAI-compatible ProviderKind::LlamaServerHttp with KV-prefix caching (cache_prompt: true), JSON Schema/GBNF decoding, 12K Map-worker budgeter, AST contract signature lock, stall/ABA oscillation breaker, build-artifact guard, and deterministic csa judge-patch pre-commit gating before LLM review.",
+      "summary_zh": "补齐本地 RTX 4090 非 Ollama 推理栈（llama-server + KV 缓存复用 + GBNF 语法约束），在项目流水线中加入 12K 切片预算、接口契约锁、震荡熔断器、构建垃圾防误提交守卫以及先于 LLM 审查的 csa judge-patch 硬安全门禁。",
+      "how_to_use": "Set GA_LLAMA_SERVER_URL (default http://127.0.0.1:8081), run scripts/local_parity_bench.py for 4-arm parity checks, and let Project Loop enforce pre-commit artifact and CSA gates automatically.",
+      "how_to_use_zh": "默认连接本机 8081 端口的 llama-server；项目流水线会自动拦截构建垃圾与高危补丁。",
+      "triggers": [
+        "GA_LLAMA_SERVER_URL",
+        "scripts/local_parity_bench.py",
+        "scripts/check_line_budget.py"
+      ],
+      "endpoints": [
+        "POST /projects/step",
+        "GET /projects/status"
+      ],
+      "files": [
+        "crates/ga-daemon/src/llama_server_adapter.rs",
+        "crates/ga-daemon/src/project_loop_mapreduce.rs",
+        "crates/ga-daemon/src/project_loop.rs",
+        "crates/ga-daemon/src/project_loop_helpers.rs",
+        "crates/ga-daemon/src/jobs_view_summary.rs",
+        "docs/architecture/local-parity-architecture.md",
+        "scripts/local_parity_bench.py",
+        "scripts/check_line_budget.py"
+      ]
+    },
+    {
+      "id": "heuristic-compiler-v2",
+      "category": "evolution",
+      "status": "active",
+      "since": "v2.24",
+      "name": "ReflexPack v2 Heuristic Compiler & Hotspot Miner",
+      "name_zh": "ReflexPack v2 启发式代码编译器与热点挖掘器",
+      "summary": "Mines repeated events and local fallback stalls from flight_recorder.jsonl (GET /reflexes/hotspots) and compiles 4-artifact ReflexPack v2 bundles (partition.json, code.py, diagnostics.py, optional scaffold.json/output.gbnf) gated by csa judge-patch, golden equivalence, and mandatory negative abstain cases (POST /reflexes/heuristic-compile).",
+      "summary_zh": "从黑匣子日志自动挖掘高频任务与本地卡顿热点，把在线强模型验证过的规律编译成 4 件套形式化代码包（边界分区 + 确定性执行器 + 诊断探针 + 可选小模型骨架/语法），通过 5 门验证后实现永久 0 Token 复用。",
+      "how_to_use": "Query GET /reflexes/hotspots to rank candidates and POST /reflexes/heuristic-compile to promote verified 0-token packs under skills/compiled/.",
+      "how_to_use_zh": "调用 GET /reflexes/hotspots 查看待编译热点，通过 POST /reflexes/heuristic-compile 验证并晋升 0 Token 代码包。",
+      "triggers": [
+        "GET /reflexes/hotspots",
+        "POST /reflexes/heuristic-compile"
+      ],
+      "endpoints": [
+        "GET /reflexes/hotspots",
+        "POST /reflexes/heuristic-compile"
+      ],
+      "files": [
+        "crates/ga-core/src/reflex.rs",
+        "crates/ga-daemon/src/heuristic_compiler.rs",
+        "crates/ga-daemon/src/ipc_reflexes.rs",
+        "skills/compiled/worktree-artifact-hygiene/code.py",
+        "skills/compiled/project-milestone-preflight/code.py"
       ]
     }
   ]

@@ -46,6 +46,51 @@ pub struct ReflexSpec {
     pub est_tokens_saved: i64,
     #[serde(default)]
     pub source_recipe_name: String,
+    #[serde(default)]
+    pub partition_file: String,
+    #[serde(default)]
+    pub diagnostics_file: String,
+    #[serde(default)]
+    pub scaffold_file: String,
+    #[serde(default)]
+    pub grammar_file: String,
+    #[serde(default = "default_parity_threshold")]
+    pub parity_threshold: f64,
+}
+
+fn default_parity_threshold() -> f64 {
+    0.98
+}
+
+/// Deterministic `ReflexPack v2` domain boundary check (fail-closed -> Abstain).
+pub fn evaluate_partition_match(partition: &serde_json::Value, input: &serde_json::Value) -> Result<(), String> {
+    let Some(p_obj) = partition.as_object() else {
+        return Err("partition must be an object".into());
+    };
+    let Some(in_obj) = input.as_object() else {
+        return Err("input must be an object".into());
+    };
+    if let Some(req) = p_obj.get("required_keys").and_then(|v| v.as_array()) {
+        for k in req.iter().filter_map(|v| v.as_str()) {
+            if !in_obj.contains_key(k) {
+                return Err(format!("missing required partition key '{k}'"));
+            }
+        }
+    }
+    if let Some(forb) = p_obj.get("forbidden_keys").and_then(|v| v.as_array()) {
+        for k in forb.iter().filter_map(|v| v.as_str()) {
+            if in_obj.contains_key(k) {
+                return Err(format!("forbidden key '{k}' triggers abstain"));
+            }
+        }
+    }
+    if let Some(max_b) = p_obj.get("max_bytes").and_then(|v| v.as_u64()) {
+        let len = serde_json::to_string(input).map(|s| s.len() as u64).unwrap_or(u64::MAX);
+        if len > max_b {
+            return Err(format!("input size {len} exceeds partition max_bytes {max_b}"));
+        }
+    }
+    Ok(())
 }
 
 fn default_max_runtime_ms() -> u64 {
@@ -326,7 +371,24 @@ mod tests {
             fallback_engine: "relay".into(),
             est_tokens_saved: 450,
             source_recipe_name: String::new(),
+            partition_file: String::new(),
+            diagnostics_file: String::new(),
+            scaffold_file: String::new(),
+            grammar_file: String::new(),
+            parity_threshold: 0.98,
         }
+    }
+
+    #[test]
+    fn partition_match_abstains_on_missing_or_forbidden_keys() {
+        let part = serde_json::json!({
+            "required_keys": ["paths"],
+            "forbidden_keys": ["delete_all"],
+            "max_bytes": 256
+        });
+        assert!(evaluate_partition_match(&part, &serde_json::json!({"paths": ["a.py"]})).is_ok());
+        assert!(evaluate_partition_match(&part, &serde_json::json!({"other": 1})).is_err());
+        assert!(evaluate_partition_match(&part, &serde_json::json!({"paths": [], "delete_all": true})).is_err());
     }
 
     #[test]
