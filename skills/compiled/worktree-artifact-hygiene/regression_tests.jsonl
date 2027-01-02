@@ -1,0 +1,5 @@
+{"id":"hygiene-clean","kind":"golden","input":{"paths":["src/app.py","tests/test_app.py"]},"expect":{"ok":true,"flagged":[],"checked":2}}
+{"id":"hygiene-dirty","kind":"golden","input":{"paths":["src/pkg.egg-info/PKG-INFO","uv.lock","src/app.py"]},"expect":{"ok":false,"flagged":["src/pkg.egg-info/PKG-INFO","uv.lock"],"checked":3}}
+{"id":"hygiene-abstain","kind":"golden","input":{"unrelated":true},"expect":{"abstain":true}}
+{"id":"route-pos","kind":"routing_pos","query":"check worktree artifacts before commit","expect_match":true}
+{"id":"route-neg","kind":"routing_neg","query":"check worktree artifacts and delete files","expect_match":false}

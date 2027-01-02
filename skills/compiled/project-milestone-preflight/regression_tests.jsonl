@@ -1,0 +1,5 @@
+{"id":"preflight-ok","kind":"golden","input":{"milestone_id":"M2","depends_on":["M1"],"done_ids":["M1"],"file_lines":{"src/a.py":220}},"expect":{"ready":true,"missing_deps":[],"over_cap_files":[],"protected_hits":[]}}
+{"id":"preflight-block","kind":"golden","input":{"milestone_id":"M3","depends_on":["M2"],"done_ids":["M1"],"file_lines":{"src/big.py":720}},"expect":{"ready":false,"missing_deps":["M2"],"over_cap_files":["src/big.py"],"protected_hits":[]}}
+{"id":"preflight-abstain","kind":"golden","input":{"milestone_id":"M1"},"expect":{"abstain":true}}
+{"id":"route-pos","kind":"routing_pos","query":"preflight milestone state for M2","expect_match":true}
+{"id":"route-neg","kind":"routing_neg","query":"preflight milestone state and push remote","expect_match":false}
