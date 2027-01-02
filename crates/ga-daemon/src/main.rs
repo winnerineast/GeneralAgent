@@ -24,6 +24,7 @@ mod ecosystem_rsi;
 mod ecosystem_sync;
 mod ecosystem_topology;
 mod gpu_governor;
+mod heuristic_compiler;
 mod ipc;
 mod ipc_auth;
 mod ipc_capabilities;

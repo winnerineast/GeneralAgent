@@ -1,0 +1,5 @@
+{
+  "required_keys": ["paths"],
+  "forbidden_keys": ["delete_now"],
+  "max_bytes": 65536
+}

@@ -1,0 +1,20 @@
+{
+  "slug": "worktree-artifact-hygiene",
+  "kind": "action",
+  "version": 2,
+  "status": "active",
+  "description": "Zero-token detector flagging untracked build or tool artifacts before git add -A",
+  "triggers": ["check worktree artifacts", "audit untracked build junk"],
+  "negative_triggers": ["delete files", "force clean", "rm -rf"],
+  "network_allowed": false,
+  "max_runtime_ms": 2000,
+  "spot_check_every": 20,
+  "fallback_engine": "llama_server",
+  "est_tokens_saved": 600,
+  "source_recipe_name": "project_loop_precommit_hygiene",
+  "partition_file": "partition.json",
+  "diagnostics_file": "diagnostics.py",
+  "scaffold_file": "",
+  "grammar_file": "",
+  "parity_threshold": 0.98
+}

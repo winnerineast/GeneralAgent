@@ -1,0 +1,20 @@
+{
+  "slug": "project-milestone-preflight",
+  "kind": "action",
+  "version": 2,
+  "status": "active",
+  "description": "Zero-token preflight validator for Project Loop milestone dependencies and file line budgets",
+  "triggers": ["preflight milestone state", "validate milestone readiness"],
+  "negative_triggers": ["push remote", "delete milestone", "modify gold"],
+  "network_allowed": false,
+  "max_runtime_ms": 2000,
+  "spot_check_every": 20,
+  "fallback_engine": "llama_server",
+  "est_tokens_saved": 750,
+  "source_recipe_name": "project_loop_preflight",
+  "partition_file": "partition.json",
+  "diagnostics_file": "diagnostics.py",
+  "scaffold_file": "",
+  "grammar_file": "",
+  "parity_threshold": 0.98
+}
